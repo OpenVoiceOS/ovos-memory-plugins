@@ -1,108 +1,86 @@
-# `ovos-memory-plugin-local-rag`: fully local, in-process RAG
+# `ovos-memory-plugin-local-rag`: recall by meaning
 
-`LocalRAGMemory` runs Retrieval-Augmented Generation entirely in-process. It
-loads an OVOS text-embeddings plugin and an `EmbeddingsDB` plugin directly. No
-HTTP, no cloud key. A private, offline assistant gets long-term semantic
-recall with nothing else running.
+<!-- agent-hint
+covers: the keys, the default stack, the storage and the limits of LocalRAGMemory
+source: ovos_memory_plugins/local_rag.py, ovos_memory_plugins/base.py
+generated: no
+verify: python3 docs/check_examples.py
+see: overview.md, composite.md
+-->
+
+`LocalRAGMemory` recalls past exchanges with a meaning close to the utterance.
+It loads a text embeddings plugin and a vector store plugin into the process of the persona.
 
 ```bash
-pip install --pre 'ovos-memory-plugins[local-rag]'
+uv pip install --prerelease=allow "ovos-memory-plugins[local-rag]"
 ```
 
-The `local-rag` extra pulls the default offline stack:
-`ovos-gguf-embeddings-plugin` (labse gguf text embeddings) +
-`ovos-chromadb-embeddings-plugin` (persistent local vector store).
+The package has only prereleases on PyPI, so the flag is necessary.
+The extra installs `ovos-gguf-plugin` and `ovos-chromadb-embeddings-plugin`.
+On first use, the default embeddings plugin downloads the `labse` GGUF model from Hugging Face.
 
 ## How it works
 
-```
-update_history(user, assistant)
-    └─ embed("Q: <user>\nA: <assistant>")  →  db.add_embeddings(key, vec, {content, session_id})
-
-build_conversation_context(utterance)
-    ├─ q = utterance            (or recent user turns folded in, if query_mode="history")
-    ├─ hits = db.query(embed(q), top_k=max_num_results)   # cosine distance
-    ├─ keep hits with score >= min_score   (score = 1 - distance)
-    └─ inject context per inject_mode, then recent history, then [USER: utterance]
+```mermaid
+flowchart LR
+    E[Exchange] --> V1[Embedding] --> S[(Vector store)]
+    U[Utterance] --> V2[Embedding] --> S
+    S -->|closest passages| C[Context for the chat engine]
 ```
 
-Document ids are stable and deterministic (`"<session_id>_<n>"`, monotonic per
-session). There is no randomness, so storage and tests are reproducible. Tool-call ids
-in `inject_mode="tool"` are likewise stable (`"memrag_<session_id>_<n>"`).
-
-## Configuration
+## Persona block
 
 ```json
 {
   "memory_module": "ovos-memory-plugin-local-rag",
   "ovos-memory-plugin-local-rag": {
-    "embeddings_plugin": "ovos-gguf-embeddings-plugin",
-    "embeddings_config": {"model": "labse"},
-    "embeddings_db_plugin": "ovos-chromadb-embeddings-plugin",
-    "embeddings_db_config": {"path": "~/.local/share/ovos/local_rag_db"},
-    "collection": "ovos_local_rag",
-
-    "retrieval": {
-      "max_num_results": 5,
-      "min_score": null,
-      "query_mode": "utterance",
-      "query_history_turns": 3
-    },
-
-    "context": {
-      "header": "Use the following recalled context to answer ...",
-      "chunk_prefix": "- ",
-      "chunk_separator": "\n\n",
-      "include_sources": false,
-      "tool_name": "search_memory"
-    },
-
-    "inject_mode": "system",
-    "system_prompt": "You are a helpful assistant.",
-    "max_history": 10
+    "embeddings_db_config": {"path": "/home/me/.local/share/ovos/local_rag_db"},
+    "retrieval": {"max_num_results": 4},
+    "system_prompt": "You are a helpful assistant."
   }
 }
 ```
 
-| Key | Default | Notes |
+Set `embeddings_db_config.path`, and write it as an absolute path.
+The plugin gives the block to the vector store unchanged, and does not expand `~`.
+Without `path` or `host`, `ovos-chromadb-embeddings-plugin` uses `./chromadb_storage` in the working directory.
+
+## Keys
+
+| Key | Default | Effect |
 |---|---|---|
-| `embeddings_plugin` | `ovos-gguf-embeddings-plugin` | any `opm.embeddings.text` entry point |
-| `embeddings_config` | `{}` | forwarded to the embeddings plugin constructor |
-| `embeddings_db_plugin` | `ovos-chromadb-embeddings-plugin` | any `opm.embeddings` (`EmbeddingsDB`) entry point |
-| `embeddings_db_config` | `{}` | forwarded to the DB constructor. chromadb takes `path`, qdrant/base take `config` |
-| `collection` | `ovos_local_rag` | collection name (chromadb requires 3-512 chars from `[a-zA-Z0-9._-]`) |
-| `retrieval.max_num_results` | `5` | top-k |
-| `retrieval.min_score` | `null` | drop hits below this score. `null` keeps all |
-| `retrieval.query_mode` | `utterance` | `history` folds recent user turns into the query |
-| `retrieval.query_history_turns` | `3` | turns folded when `query_mode="history"` |
-| `context.*` | n/a | rendering of the retrieved chunk block |
-| `inject_mode` | `system` | see the [inject-modes table](./overview.md#inject-modes-retrieval-backends) |
-| `system_prompt` | `""` | persona base prompt |
-| `max_history` | `10` | recent verbatim messages retained per session |
-| `scope` | `global` | `global` recalls from every session. `session` recalls only the caller's own. See [recall scope](./overview.md#recall-scope-one-user-or-several) |
+| `embeddings_plugin` | `ovos-gguf-embeddings-plugin` | A plugin of the `opm.embeddings.text` group |
+| `embeddings_config` | `{}` | The config of the embeddings plugin |
+| `embeddings_db_plugin` | `ovos-chromadb-embeddings-plugin` | A plugin of the `opm.embeddings` group |
+| `embeddings_db_config` | `{}` | The config of the vector store plugin |
+| `collection` | `ovos_local_rag` | The collection in the vector store |
 
-## Inject modes
+The plugin also reads the [keys of the retrieval backends](overview.md#retrieval-backends).
 
-All five modes from the [overview](./overview.md#inject-modes-retrieval-backends)
-are supported. The `tool` mode emits a synthetic assistant `tool_calls` turn (a
-`search_memory` call for the query) followed by a `MessageRole.TOOL` message
-carrying the chunks, just before the user utterance. The assistant-with-`tool_calls`
-turn precedes its `tool` result (provider ordering invariant) and the user
-utterance stays last. It requires a chat backend that understands tool calls.
+## Limit: a restart replaces old passages
 
-## Swapping the stack
+The id of a passage is the session id and a counter. The counter starts at 0 in each process.
+The default vector store replaces a passage that has the same id.
+As a result, after a restart, the next exchanges of a session replace its stored exchanges, the oldest first.
 
-Any embeddings + `EmbeddingsDB` pair works. For example, point at a shared
-qdrant instance by setting `embeddings_db_plugin` to
-`ovos-qdrant-embeddings-plugin` and supplying its `embeddings_db_config`. The
-retrieval/inject logic is backend-agnostic.
+Use [lexical](lexical.md) when all exchanges must stay after a restart.
 
-## Scoring note
+## Score
 
-`EmbeddingsDB.query` returns a **distance** (lower = closer). For the cosine
-space used by the default chromadb stack, the plugin converts it to a similarity
-`score = 1 - distance` before applying `min_score`, so `min_score` is a
-similarity threshold in `[0, 1]` (higher = stricter).
+The plugin reads the number from the vector store as a distance, and sets `score` to `1 - distance`.
+With the default store, the score is a cosine similarity, and a higher value is a closer match.
+`ovos-qdrant-embeddings-plugin` gives the Qdrant score in that place.
+Set `retrieval.min_score` only with a store that returns a distance.
+
+## A different store
+
+You can name another pair of plugins in `embeddings_plugin` and `embeddings_db_plugin`.
+`ovos-qdrant-embeddings-plugin` needs `vector_size` in `embeddings_db_config`.
+
+## When a plugin is missing
+
+The plugin loads the two backends on first use. When one does not load, the persona answers without recalled context.
+The log then holds `LocalRAGMemory: failed to store document` or `LocalRAGMemory: search failed`.
 
 ---
-[← Long-term](longterm.md) · [Home](README.md) · [Lexical →](lexical.md)
+[← Lexical](lexical.md) · [Home](index.md) · [Long-term →](longterm.md)

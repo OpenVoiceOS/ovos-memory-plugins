@@ -1,64 +1,66 @@
 # Set up persona memory
 
-Each task gives the setup, the steps and the output. The chat model in the
-examples is `qwen2.5:7b`, served by a public demo server. The model decides
-which facts the `entity` backend stores. The stored facts change from run to
-run, and from model to model. Each output below is from one example run.
+<!-- agent-hint
+covers: three setup tasks with persona files, commands and fixes for common problems
+source: ovos_memory_plugins/entity.py, ovos_memory_plugins/lexical.py, ovos_memory_plugins/base.py
+generated: no
+verify: python3 docs/check_examples.py
+see: overview.md, entity.md, lexical.md
+-->
 
-- [Remember the user after a restart](#remember-the-user-after-a-restart)
-- [Give each family member their own memory](#give-each-family-member-their-own-memory)
-- [Answer from your own documents, fully local](#answer-from-your-own-documents-fully-local)
+This page gives the setup for three tasks:
 
-All three tasks need an OpenAI-compatible chat server. The examples use
-`https://llama.smartgic.io/v1`. Change `api_url` to your own server.
+- [Keep facts about the user after a restart](#keep-facts-about-the-user-after-a-restart)
+- [Give each person a separate memory](#give-each-person-a-separate-memory)
+- [Answer from your own documents](#answer-from-your-own-documents)
+
+The tasks use `ovos-persona-server` and an OpenAI-compatible chat server.
+The examples use `http://localhost:8080/v1` and `YOUR_MODEL`. Change both to your own values.
+
+```bash
+uv pip install --prerelease=allow "ovos-persona-server>=0.13.0a1" "ovos-openai-plugin>=2.0.8a1" ovos-memory-plugins
+```
+
+These features are in prereleases of the three packages, so the flag is necessary.
+
+The server uses the memory plugin only when `CHAT_MEMORY` is `transparent`. The default is `off`.
+The `user` field of a request is then the session id. A request without `user` uses the session `default`.
+The server does not check the `user` value, so use this setup only with clients that you trust.
 
 ---
 
-## Remember the user after a restart
+## Keep facts about the user after a restart
 
-Use this setup when you run one assistant and want it to keep what you told it
-when the service restarts.
+The `entity` backend asks the chat model for facts about the user after each exchange.
+It writes the facts to a JSON file.
 
-The `entity` backend asks the chat model for durable facts
-about the user after each exchange, and writes them to a JSON file per user.
-After a restart, the facts are back in the prompt.
-
-1. Install the packages:
-
-    ```bash
-    pip install --pre ovos-persona-server ovos-memory-plugins ovos-openai-plugin
-    ```
-
-2. Save the persona as `assistant.json`:
+1. Save the persona as `assistant.json`:
 
     ```json
     {
       "name": "assistant",
       "handlers": ["ovos-chat-openai-plugin"],
       "ovos-chat-openai-plugin": {
-        "api_url": "https://llama.smartgic.io/v1",
-        "key": "sk-none",
-        "model": "qwen2.5:7b",
-        "allow_system_prompts": true,
-        "system_prompt": "You are a home assistant. Answer in at most fifteen words."
+        "api_url": "http://localhost:8080/v1",
+        "model": "YOUR_MODEL",
+        "allow_system_prompts": true
       },
       "memory_module": "ovos-memory-plugin-entity",
       "ovos-memory-plugin-entity": {
-        "api_url": "https://llama.smartgic.io/v1",
-        "model": "qwen2.5:7b",
-        "backend": "json",
+        "api_url": "http://localhost:8080/v1",
+        "model": "YOUR_MODEL",
         "db_path": "~/.local/share/ovos/assistant_facts.json"
       }
     }
     ```
 
-3. Start the server with server-side memory:
+2. Start the server:
 
     ```bash
-    CHAT_MEMORY=transparent ovos-persona-server --persona assistant.json --port 8337
+    CHAT_MEMORY=transparent ovos-persona-server --persona assistant.json --host 127.0.0.1 --port 8337
     ```
 
-4. Tell it something. The `user` field selects your memory:
+3. In a second terminal, define a command that sends one message as one user:
 
     ```bash
     ask() {
@@ -70,130 +72,89 @@ After a restart, the facts are back in the prompt.
     ask alice "My cat is called Pixel and I live in Lisbon."
     ```
 
-5. Stop the server, and start it again with the command of step 3.
+4. Stop the server and start it again with the command of step 2.
 
-The facts file survives the restart. Output of the run:
-
-```json
-{
-  "alice": {
-    "facts": [
-      "My cat is called Pixel"
-    ]
-  }
-}
-```
-
-This script prints the prompt the persona sends for each user after the
-restart:
+The file `assistant_facts.json` is one JSON object. Each key is a session id, and each value holds a `facts` list.
+To see the context that a user gets, run this script:
 
 ```python
 from ovos_memory_plugins.entity import EntityMemory
 
-mem = EntityMemory(config={"backend": "json",
-                           "db_path": "~/.local/share/ovos/assistant_facts.json"})
+mem = EntityMemory(config={"db_path": "~/.local/share/ovos/assistant_facts.json"})
 for user in ("alice", "bob"):
-    print(user, [(m.role.value, m.content) for m in mem.build_conversation_context("What is my cat called?", user)])
+    context = mem.build_conversation_context("What is my cat called?", user)
+    print(user, [(m.role.value, m.content) for m in context])
 ```
 
-Output:
+The context of `alice` has a `system` message with the facts that the model extracted for her.
+The context of `bob` has none of them. The result changes with the chat model.
 
-```
-alice [('system', 'Known facts about the user:\n- My cat is called Pixel'), ('user', 'What is my cat called?')]
-bob [('user', 'What is my cat called?')]
-```
-
-Alice's facts reach the model, and Bob's prompt holds nothing of Alice. The
-quality of the facts and of the answer depends on the chat model. In this run
-`qwen2.5:7b` stored `My cat is called Pixel` and missed the city. After the
-restart, it answered a question about the cat with `Your cat's name is Pixel,
-according to our previous knowledge.` The entity backend stores only the facts
-in a JSON array, so a reply that holds none stores nothing. A different model,
-or a custom `extraction_prompt`, changes which facts are kept. A custom prompt
-must ask for a JSON array of strings.
+The `entity` backend keeps no conversation history. To keep the last messages too, use it in a
+[composite](entity.md#facts-and-history-together).
 
 | Problem | Cause | Fix |
 |---|---|---|
-| The assistant forgets after a restart | `CHAT_MEMORY` is not `transparent`, so the server keeps no memory | Start the server with `CHAT_MEMORY=transparent` |
-| The log says `dropped 1 system message(s)` | `allow_system_prompts` is off, so the facts are removed | Set `allow_system_prompts` to `true` |
-| The facts file holds wrong or vague facts | The chat model is too small for the extraction prompt | Use a larger model, or set `extraction_prompt` |
-
-The `longterm` backend keeps a rolling summary instead of facts. A summary is
-lossy and can leave out a detail such as the cat's name. Use `entity` for facts
-that must survive.
+| The persona forgets after a restart | `CHAT_MEMORY` is not `transparent` | Start the server with `CHAT_MEMORY=transparent` |
+| The log says `dropped 1 system message(s)` | `allow_system_prompts` is off | Set it to `true` |
+| The log says that extraction was skipped | The request took longer than `request_timeout`, or the server refused it | Increase `request_timeout`, or check the server |
+| The log says that the reply holds no JSON array | The model did not answer with an array | Use another model, or set `extraction_prompt` |
 
 ---
 
-## Give each family member their own memory
+## Give each person a separate memory
 
-Use this setup when several people use one assistant, and no one may hear what
-another person told it.
+Each backend keeps its history for each session. The retrieval backends also search past exchanges,
+and by default they search all sessions. Set `scope` to `session` to stop that.
 
-Every session has its own history. With `scope: session`,
-recalled context comes only from the caller's own past exchanges.
+```json
+{
+  "name": "home",
+  "handlers": ["ovos-chat-openai-plugin"],
+  "ovos-chat-openai-plugin": {
+    "api_url": "http://localhost:8080/v1",
+    "model": "YOUR_MODEL",
+    "allow_system_prompts": true
+  },
+  "memory_module": "ovos-memory-plugin-lexical",
+  "ovos-memory-plugin-lexical": {
+    "db_path": "~/.local/share/ovos/home_memory.db",
+    "scope": "session"
+  }
+}
+```
 
-The `lexical` backend stores the exchanges of all sessions in one index. Its
-default `scope` is `global`, which recalls documents from every session. Set
-`scope` to `session` when several people share the assistant.
+Start the server with `CHAT_MEMORY=transparent`, and send a different `user` value for each person.
 
-This script needs no chat server:
+This script shows the two scopes without a chat server:
 
 ```python
 from ovos_plugin_manager.templates.agents import AgentMessage, MessageRole
 from ovos_memory_plugins.lexical import LexicalMemory
 
-def remember(mem, user, said, answer):
-    mem.update_history([AgentMessage(MessageRole.USER, said),
-                        AgentMessage(MessageRole.ASSISTANT, answer)], user)
-
 for scope in ("global", "session"):
     mem = LexicalMemory(config={"db_path": ":memory:", "scope": scope})
-    remember(mem, "alice", "my door code is 4711", "noted, the door code is 4711")
-    remember(mem, "bob", "what time is it", "it is noon")
+    mem.update_history([AgentMessage(MessageRole.USER, "my door code is 4711"),
+                        AgentMessage(MessageRole.ASSISTANT, "noted")], "alice")
     print(scope, "bob:", [h.content for h in mem.search("door code", session_id="bob")])
     print(scope, "alice:", [h.content for h in mem.search("door code", session_id="alice")])
     mem.close()
 ```
 
-Output:
-
-```
-global bob: ['Q: my door code is 4711\nA: noted, the door code is 4711']
-global alice: ['Q: my door code is 4711\nA: noted, the door code is 4711']
-session bob: []
-session alice: ['Q: my door code is 4711\nA: noted, the door code is 4711']
-```
-
-With `ovos-persona-server`, the OpenAI `user` field selects the session when
-`CHAT_MEMORY=transparent`. A run with two users on one persona gave:
-
-```
-alice> Remember this: my cat is called Pixel. Reply only with OK.
-bob>   Remember this: my favourite colour is green. Reply only with OK.
-alice> What is my cat called? Answer with the name only.
-       Pixel
-bob>   What is my cat called? If you do not know, say UNKNOWN.
-       UNKNOWN.
-bob>   What is my favourite colour? One word.
-       Green.
-```
+With `global`, the search of Bob returns the exchange of Alice. With `session`, it returns an empty list.
+The search of Alice returns her exchange in the two cases.
 
 | Problem | Cause | Fix |
 |---|---|---|
-| One user hears another user's facts | A retrieval backend runs with `scope: global` | Set `scope` to `session` |
-| All users share one history | The client sends no `user` field | Send a different `user` value for each person |
+| One person gets the exchanges of another | `scope` is `global` | Set `scope` to `session` |
+| All people share one history | The client sends no `user` value | Send one `user` value for each person |
 
 ---
 
-## Answer from your own documents, fully local
+## Answer from your own documents
 
-Use this setup when you want answers from your own notes or manuals, with no
-cloud service and no vector database.
+The `lexical` backend can index your files. It then adds the passages that match each question.
 
-The `lexical` backend indexes your documents in a local SQLite
-file and adds the matching passages to every prompt.
-
-1. Index the documents. Save this script as `index_docs.py`:
+1. Save this script as `index_docs.py`:
 
     ```python
     import sys
@@ -201,80 +162,54 @@ file and adds the matching passages to every prompt.
 
     mem = LexicalMemory(config={"db_path": sys.argv[1]})
     for path in sys.argv[2:]:
-        mem.store(open(path).read(), session_id="docs", metadata={"source": path})
+        with open(path, encoding="utf-8") as f:
+            mem.store(f.read(), session_id="docs")
     mem.close()
-    print(f"indexed {len(sys.argv) - 2} document(s)")
     ```
+
+2. Index your files:
 
     ```bash
-    python index_docs.py ~/docs.db bakery.md
+    python3 index_docs.py ~/docs.db bakery.md
     ```
 
-    `bakery.md` in the run:
-
-    ```markdown
-    # Pixel Bakery opening hours
-    The Pixel Bakery on Rua Augusta opens at 07:15 and closes at 14:30 from Monday to Saturday.
-    It is closed on Sundays. The house speciality is the cardamom bun.
-    ```
-
-2. Point the persona at the same file. Replace `/home/me` with your home
-   directory:
+3. Save the persona as `librarian.json`:
 
     ```json
     {
       "name": "librarian",
       "handlers": ["ovos-chat-openai-plugin"],
       "ovos-chat-openai-plugin": {
-        "api_url": "https://llama.smartgic.io/v1",
-        "key": "sk-none",
-        "model": "qwen2.5:7b",
-        "allow_system_prompts": true,
-        "system_prompt": "Answer in at most twenty words."
+        "api_url": "http://localhost:8080/v1",
+        "model": "YOUR_MODEL",
+        "allow_system_prompts": true
       },
       "memory_module": "ovos-memory-plugin-lexical",
       "ovos-memory-plugin-lexical": {
-        "db_path": "/home/me/docs.db",
+        "db_path": "~/docs.db",
         "retrieval": {"max_num_results": 3}
       }
     }
     ```
 
-3. Save the persona as `librarian.json` in a directory of its own, for example
-   `~/personas`, and ask it questions:
+4. Start the server:
 
-    ```python
-    import os
-    from ovos_bus_client.session import Session
-    from ovos_persona import PersonaService
-    from ovos_utils.fakebus import FakeBus
-
-    svc = PersonaService(bus=FakeBus(), config={"personas_path": os.path.expanduser("~/personas")})
-    for q in ("When does the Pixel Bakery close on Saturday?",
-              "What is the house speciality at the Pixel Bakery?"):
-        print("Q", q)
-        print("A", "".join(svc.query(q, "librarian", Session("kitchen"))))
+    ```bash
+    CHAT_MEMORY=transparent ovos-persona-server --persona librarian.json --host 127.0.0.1 --port 8337
     ```
 
-    Output:
+5. Ask a question with words that the document uses. Use the `ask` command of the first task.
+   With one persona on the server, the `model` value of the request has no effect.
 
-    ```
-    Q When does the Pixel Bakery close on Saturday?
-    A The Pixel Bakery closes at 14:30 on Saturdays.
-    Q What is the house speciality at the Pixel Bakery?
-    A The house specialty at the Pixel Bakery is the cardamom bun.
-    ```
-
-The `lexical` backend also stores every exchange in the same file. With one
-user, that is harmless. With several users, use `scope: session` for the
-conversation, and keep shared documents in an `ovos-persona-server` vector
-store read through `ovos-openai-rag-memory-plugin`. See
-[recall scope](./overview.md#recall-scope-one-user-or-several).
+The script stores each file as one passage, so split a large file before you index it.
+A second run adds the same files again.
+The persona also stores each exchange in `docs.db`.
+Keep the default `scope: global`. With `scope: session`, a user does not find passages of the session `docs`.
 
 | Problem | Cause | Fix |
 |---|---|---|
 | The answer ignores the document | `allow_system_prompts` is off | Set it to `true` |
-| No passage is found | BM25 matches words, not meaning | Use the words of the document, or add `local-rag` in a [composite](./composite.md) |
+| No passage is found | The search matches words, not meaning | Use the words of the document, or add `local-rag` in a [composite](composite.md) |
 
 ---
-[Home](README.md) · [Overview →](overview.md)
+[Home](index.md) · [Overview →](overview.md)

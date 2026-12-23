@@ -1,44 +1,17 @@
-# `ovos-memory-plugin-entity`: durable user facts
+# `ovos-memory-plugin-entity`: facts about the user
 
-`EntityMemory` distills **durable** facts about the user from the conversation,
-such as their name, preferences, relationships, constraints, and goals, and
-re-injects these facts into every turn. Unlike a recency window, it recalls
-facts no matter how long ago they were said. Unlike RAG, it needs no embeddings
-or vector store.
+<!-- agent-hint
+covers: the keys, the extraction step and the fact store of EntityMemory
+source: ovos_memory_plugins/entity.py, ovos_memory_plugins/_llm.py
+generated: no
+verify: python3 docs/check_examples.py
+see: overview.md, composite.md
+-->
 
-It is "clever by chaining a prompt": after each exchange it asks a **local**
-OpenAI-compatible endpoint to extract short facts as a JSON array, then merges them
-(deduplicated) into a per-session fact store. Local-first, the same kind of endpoint
-[`longterm`](./longterm.md) uses, never a hosted provider. If the endpoint is
-unreachable, extraction simply no-ops and the turn proceeds.
+`EntityMemory` keeps facts about the user, such as a name or a preference, and adds them to each turn.
+After each exchange, it asks an OpenAI-compatible server for the facts that the user stated.
 
-## How it works
-
-```
-  update_history(exchange)
-      └─ LLM: "extract durable facts about the USER … as a JSON array, [] if none"
-              → parse the JSON array → dedup/merge into the fact store
-
-  build_conversation_context(utterance)
-      → [system?] + [SYSTEM: "Known facts about the user: …"] + [USER: utterance]
-```
-
-## Configuration
-
-| Key | Default | Description |
-|---|---|---|
-| `api_url` | `http://localhost:8000/v1` | OpenAI-compatible endpoint. |
-| `model` | auto-detected | Model name. Pulled from `/models` when empty. |
-| `max_facts` | `50` | Cap per session (oldest dropped past the cap). |
-| `max_extract_tokens` | `128` | `max_tokens` for the extraction call. |
-| `request_timeout` | `10` | HTTP timeout (seconds) for the extraction call. Each request waits at most this long, and the timeout applies to each read. While `model` is unset, model detection can add up to 10 s to a turn. When a request fails, the facts of that exchange are not stored and a warning names this key. A CPU-only host needs a higher value. |
-| `backend` | `json` | `json` (persisted) or `memory` (ephemeral). |
-| `db_path` | `$XDG_DATA_HOME/ovos/entity_memory.json` | JSON store path. `XDG_DATA_HOME` falls back to `~/.local/share`. |
-| `extraction_prompt` | (built-in) | Override the extraction template (must contain `{exchange}`). The model must reply with a JSON array of strings; a reply without one stores nothing. |
-| `facts_header` | `Known facts about the user:` | Heading for the injected block. |
-| `system_prompt` | `""` | Persona system prompt. |
-
-## Example
+## Persona block
 
 ```json
 {
@@ -51,8 +24,65 @@ unreachable, extraction simply no-ops and the turn proceeds.
 }
 ```
 
-Pair it with a recall backend in a [composite](./composite.md) (e.g. entity facts
-+ local-rag) so the model gets both stable user facts and relevant past detail.
+## Keys
+
+| Key | Default | Effect |
+|---|---|---|
+| `api_url` | `http://localhost:8000/v1` | The base URL of an OpenAI-compatible server |
+| `model` | `""` | The model name. When empty, the plugin takes the first model of `/models` |
+| `max_facts` | `50` | The number of facts for each session. The oldest go first. `0` sets no limit |
+| `max_extract_tokens` | `128` | The `max_tokens` value of the extraction request |
+| `request_timeout` | `10` | The HTTP timeout of the extraction request, in seconds |
+| `backend` | `json` | `json` writes a file. All other values keep the facts in RAM only |
+| `db_path` | `$XDG_DATA_HOME/ovos/entity_memory.json` | The fact file |
+| `extraction_prompt` | see below | The prompt of the extraction request |
+| `facts_header` | `Known facts about the user:` | The line before the facts |
+| `system_prompt` | `""` | The system prompt of the persona |
+
+The plugin sends no API key, so the server must accept requests without one.
+
+## The extraction step
+
+The default `extraction_prompt`, with `\n` for a line break:
+
+```text
+Exchange:\n{exchange}\n\nList the durable facts the USER stated about themselves (name, preferences, relationships, location, constraints, goals), as a JSON array of short strings in the user's language, for example ["Name is Bob", "Likes jazz"]. Output only the array. Use [] when the user stated no such fact.
+```
+
+Your own prompt must hold `{exchange}` and ask for a JSON array of strings.
+Write a literal brace as `{{` or `}}`.
+
+The plugin reads the JSON arrays in the first 16384 characters of the reply and ignores other text.
+A reply with no array stores nothing. The plugin does not store the same fact twice, and ignores letter case for this check.
+
+The step runs inside `update_history`, so a slow server delays the end of the turn.
+`request_timeout` limits each read, so a server that sends data slowly can take longer.
+When `model` is empty, model detection can add up to 10 seconds.
+When the request fails, the plugin logs a warning and stores no fact from that exchange.
+On a host with no GPU, increase `request_timeout`.
+
+## The fact file
+
+The file is one JSON object. Each key is a session id, and each value holds a `facts` list.
+To remove a fact, stop the persona first, then edit the file.
+
+## Facts and history together
+
+The context holds the system prompt, the facts and the current user message. The plugin keeps no conversation history.
+To keep the last messages too, use a [composite](composite.md) with `recency` as the `primary` member:
+
+```json
+{
+  "memory_module": "ovos-memory-plugin-composite",
+  "ovos-memory-plugin-composite": {
+    "members": [
+      {"module": "ovos-memory-plugin-recency"},
+      {"module": "ovos-memory-plugin-entity", "config": {"api_url": "http://localhost:8000/v1"}}
+    ],
+    "primary": "ovos-memory-plugin-recency"
+  }
+}
+```
 
 ---
-[← Recency](recency.md) · [Home](README.md) · [Composite →](composite.md)
+[← Long-term](longterm.md) · [Home](index.md) · [Composite →](composite.md)

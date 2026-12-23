@@ -1,68 +1,66 @@
-# `ovos-memory-plugin-longterm`: rolling summarization
+# `ovos-memory-plugin-longterm`: rolling summary
 
-`LongTermMemory` keeps a compact running summary of a long conversation. Every
-`summarize_every` exchanges it sends the oldest turns to an OpenAI-compatible
-chat endpoint, replaces them with the returned summary, and keeps only
-`recent_window` exchanges verbatim. The summary plus the recent window are
-persisted per session (JSON or SQLite).
+<!-- agent-hint
+covers: the keys, the summary step and the storage of LongTermMemory
+source: ovos_memory_plugins/longterm.py, ovos_memory_plugins/_llm.py
+generated: no
+verify: python3 docs/check_examples.py
+see: overview.md, entity.md
+-->
 
-Use it when a **gist** of the conversation is enough and you already have an LLM
-endpoint. It trades exact recall for a bounded, cheap-to-carry context. For
-exact recall of specific facts, prefer [local-rag](./local-rag.md).
+`LongTermMemory` keeps a summary of each session and the last exchanges word for word.
+Use it when the gist of a long conversation is enough. A summary can lose details.
 
-## How it works
-
-```
-Session store (JSON or SQLite)
-  rolling_summary  ← LLM summarize every N exchanges
-  recent_window messages (verbatim)
-
-build_conversation_context(utterance)
-  [SYSTEM: system_prompt + rolling_summary]
-  [... recent verbatim turns ...]
-  [USER: utterance]
-```
-
-## Configuration
-
-| Key | Type | Default | Description |
-|---|---|---|---|
-| `api_url` | str | `http://localhost:8000/v1` | OpenAI-compatible chat server |
-| `model` | str | auto-detected | model for chat completions |
-| `summarize_every` | int | `6` | exchanges accumulated before summarizing |
-| `max_summary_tokens` | int | `256` | `max_tokens` for the summary request |
-| `recent_window` | int | `4` | exchanges kept verbatim after each summary |
-| `backend` | str | `json` | `json` or `sqlite` |
-| `db_path` | str | `$XDG_DATA_HOME/ovos/longterm_memory.{json,db}` | persistence path. `XDG_DATA_HOME` falls back to `~/.local/share`. |
-| `system_prompt` | str | `""` | persona system prompt |
-| `request_timeout` | int | `30` | HTTP timeout (s) |
-
-## Persona wiring
+## Persona block
 
 ```json
 {
-  "name": "MyAssistant",
-  "handlers": ["ovos-chat-openai-plugin"],
-  "ovos-chat-openai-plugin": {
-    "api_url": "http://localhost:8000/v1",
-    "allow_system_prompts": true
-  },
   "memory_module": "ovos-memory-plugin-longterm",
   "ovos-memory-plugin-longterm": {
     "api_url": "http://localhost:8000/v1",
-    "model": "mistral",
     "summarize_every": 8,
     "recent_window": 4,
     "backend": "sqlite",
-    "db_path": "~/.local/share/ovos/assistant_memory.db",
     "system_prompt": "You are a helpful assistant."
   }
 }
 ```
 
-The summary reaches the chat engine as a system message. Keep
-`allow_system_prompts` set to `true`, or `ovos-chat-openai-plugin` removes the
-summary before the request.
+## Keys
+
+| Key | Default | Effect |
+|---|---|---|
+| `api_url` | `http://localhost:8000/v1` | The base URL of an OpenAI-compatible server |
+| `model` | `""` | The model name. When empty, the plugin takes the first model of `/models` |
+| `summarize_every` | `6` | The number of exchanges before a summary step |
+| `recent_window` | `4` | The number of exchanges kept word for word after a summary step |
+| `max_summary_tokens` | `256` | The `max_tokens` value of the summary request |
+| `request_timeout` | `30` | The HTTP timeout of the summary request, in seconds |
+| `backend` | `json` | `sqlite` uses SQLite. All other values use a JSON file |
+| `db_path` | `$XDG_DATA_HOME/ovos/longterm_memory.json` | The storage file. With `sqlite`, the default name ends in `.db` |
+| `system_prompt` | `""` | The system prompt of the persona |
+
+The plugin sends no API key, so the server must accept requests without one.
+
+## The summary step
+
+The plugin counts one exchange for each assistant message.
+When the count reaches `summarize_every`, it sends the previous summary and the older messages to the server.
+The last `recent_window` exchanges do not go. The reply replaces the summary, and the count starts again.
+When there are no older messages, the count starts again without a request.
+
+The summary step runs inside `update_history`, so a slow server delays the end of the turn.
+When the request fails, the plugin logs an error and keeps the messages. The next exchange sends the request again.
+
+## What the context holds
+
+The context holds one `system` message, the recent messages and the current user message.
+The `system` message holds the system prompt and the summary, after the heading `[Conversation summary so far]`.
+
+The plugin changes two cases in the history. It drops a user message with no answer when another user message follows.
+It joins two assistant messages in a row.
+
+The file keeps the summary, the recent messages and the count for each session.
 
 ---
-[Home](README.md) · [Local RAG →](local-rag.md)
+[← Local RAG](local-rag.md) · [Home](index.md) · [Entity →](entity.md)

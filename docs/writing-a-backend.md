@@ -1,80 +1,69 @@
-# Writing your own memory backend
+# Write a memory backend
 
-A memory backend is an `AgentContextManager`: an object the persona asks to
-remember turns and to assemble the next prompt. You can write one in a few dozen
-lines. There are two starting points. Pick by what you are building.
+<!-- agent-hint
+covers: how to subclass BaseRetrievalMemory or AgentContextManager, register the class and test it
+source: ovos_memory_plugins/base.py, ovos_memory_plugins/common.py, ovos_memory_plugins/composite.py
+generated: no
+verify: python3 docs/check_examples.py
+see: overview.md, composite.md
+-->
 
-- **A retrieval backend** (stores items, recalls them by some kind of search):
-  start from `BaseRetrievalMemory` and implement two small hooks. You inherit
-  history handling, the five inject modes, the context renderer, and a `search()`
-  that lets the [composite](./composite.md) fuse you with other retrievers.
-- **Anything else** (a summary, a fact store, a custom rule): start from
-  `AgentContextManager` and implement the three contract methods directly.
+This page shows the two ways to write a memory backend:
 
-## The contract
+- For a backend that stores items and searches them, subclass `BaseRetrievalMemory`.
+- For any other backend, subclass `AgentContextManager` from `ovos-plugin-manager`.
 
-```python
-get_history(session_id) -> list[AgentMessage]
-update_history(new_messages, session_id) -> None
-build_conversation_context(utterance, session_id) -> list[AgentMessage]
-```
+The [overview](overview.md#the-contract) describes the three methods that each backend has.
 
-`build_conversation_context` returns the messages sent to the chat model. Two
-rules: the first message MAY be a `system` message, and the last message is
-ALWAYS the current user utterance. `AgentMessage`, `MessageRole`, and `ToolCall`
-come from `ovos_plugin_manager.templates.agents`.
+## A retrieval backend
 
-## Path A: a retrieval backend
-
-Implement `_store_document` (persist one item) and `_query_backend` (return ranked
-[`MemoryHit`](#the-memoryhit-type)s). Everything else is inherited.
+Implement `_store_document` and `_query_backend`.
 
 ```python
 from typing import Any, Dict, List
+
 from ovos_memory_plugins.base import BaseRetrievalMemory
 from ovos_memory_plugins.common import MemoryHit
 
 
-class SubstringMemory(BaseRetrievalMemory):
-    """Toy retriever: recalls past exchanges by substring count."""
+class WordMemory(BaseRetrievalMemory):
+    """Toy retriever: ranks past exchanges by the number of shared words."""
 
     def __init__(self, config=None):
         super().__init__(config)
-        self._docs: Dict[str, str] = {}        # doc_id -> text
+        self._docs: Dict[str, tuple] = {}
 
     def _store_document(self, doc_id: str, text: str, session_id: str,
                         metadata: Dict[str, Any]) -> None:
-        self._docs[doc_id] = text
+        self._docs[doc_id] = (session_id, text)
 
     def _query_backend(self, query: str, top_k: int) -> List[MemoryHit]:
-        q = query.lower()
-        hits = [MemoryHit(content=text, source=doc_id, score=float(text.lower().count(q)))
-                for doc_id, text in self._docs.items()]
+        words = set(query.lower().split())
+        hits = [MemoryHit(content=text, source=doc_id,
+                          score=float(len(words & set(text.lower().split()))),
+                          metadata={"session_id": session_id})
+                for doc_id, (session_id, text) in self._docs.items()]
         hits = [h for h in hits if h.score > 0]
         hits.sort(key=lambda h: h.score, reverse=True)
         return hits[:top_k]
 ```
 
-That is a complete, usable backend. From the base you get:
+Set `session_id` in the metadata of each hit. The `scope: session` filter reads it.
 
-- `update_history`: pairs each user-to-assistant turn into a `"Q: …\nA: …"`
-  document and calls your `_store_document` (errors are caught, so a storage
-  hiccup never breaks the conversation)
-- `search(query, session_id, top_k)`: calls `_query_backend`, then applies the
-  `min_score` filter and `top_k` cap
-- `build_conversation_context`: runs the search and injects the result per the
-  configured `inject_mode`, with the user utterance last
-- shared config: `retrieval` (`max_num_results`, `min_score`, `query_mode`,
-  `query_history_turns`), `context` (chunk rendering), `inject_mode`,
-  `system_prompt`, `max_history`. Add your own keys in `__init__` from
-  `self.config`.
+The base class gives you the rest:
 
-Because it exposes `search()` returning `MemoryHit`s, it can be a member of the
-composite and be fused with other retrievers for free.
+- `update_history` pairs each assistant message with the user message before it, and stores the pair.
+- `search(query, session_id, top_k)` calls `_query_backend`, then applies `scope`, `min_score` and the limit.
+  It applies `scope` only when the caller gives a `session_id`.
+- `build_conversation_context` runs the search and places the hits as `inject_mode` says.
+- A storage error or a search error goes to the log and does not stop the turn.
 
-## Path B: any other memory
+Read your own keys from `self.config` in `__init__`.
+A backend with `search()` can be a member of the [composite](composite.md).
 
-Subclass `AgentContextManager` and implement the three methods.
+## Another backend
+
+Implement the three methods.
 
 ```python
 from ovos_plugin_manager.templates.agents import (
@@ -83,14 +72,14 @@ from ovos_plugin_manager.templates.agents import (
 
 
 class StickyNoteMemory(AgentContextManager):
-    """Remembers anything the user says after 'remember', injects it each turn."""
+    """Keeps each user message that holds the word 'remember'."""
 
     def __init__(self, config=None):
         super().__init__(config)
         self._notes: dict = {}
 
     def get_history(self, session_id):
-        return []   # this backend isn't a turn buffer
+        return []
 
     def update_history(self, new_messages, session_id):
         for m in new_messages:
@@ -105,62 +94,62 @@ class StickyNoteMemory(AgentContextManager):
         if notes:
             messages.append(AgentMessage(
                 MessageRole.SYSTEM, "Notes:\n" + "\n".join(f"- {n}" for n in notes)))
-        messages.append(AgentMessage(MessageRole.USER, utterance))   # always last
+        messages.append(AgentMessage(MessageRole.USER, utterance))
         return messages
 ```
 
-A Path-B backend works standalone and as a *context member* of the composite
-(its leading system block is folded in). To also be fused as a retriever, add a
-`search(query, session_id=None, top_k=None) -> list[MemoryHit]` method.
+In a composite, the `system` messages of this backend go into the context.
 
 ## The `MemoryHit` type
 
 ```python
 from ovos_memory_plugins.common import MemoryHit
 
-MemoryHit(content="...", source="doc-42", score=0.87, metadata={"session_id": "s1"})
+hit = MemoryHit(content="...", source="doc-42", score=0.87, metadata={"session_id": "s1"})
 ```
 
-`content` is the recalled text, `source` an optional id, `score` the
-retriever-native relevance (any scale, fusion handles scale differences),
-`metadata` is free-form.
+`content` is the recalled text and `source` is its id. `score` has the scale of your backend.
+`metadata` is a free dictionary.
 
-## Register it
+## Register the class
 
-Expose the class under the `opm.agents.memory` entry-point group in your
-package's `pyproject.toml`:
+Add the class to the `opm.agents.memory` entry point group in your `pyproject.toml`:
 
 ```toml
 [project.entry-points."opm.agents.memory"]
-my-cool-memory = "my_package.memory:SubstringMemory"
+my-word-memory = "my_package.memory:WordMemory"
 ```
 
-After installing, select it from a persona:
+After you install the package, select the backend in a persona:
 
 ```json
 {
-  "memory_module": "my-cool-memory",
-  "my-cool-memory": {"system_prompt": "You are a helpful assistant."}
+  "memory_module": "my-word-memory",
+  "my-word-memory": {"system_prompt": "You are a helpful assistant."}
 }
 ```
 
 ## Test it
 
-Backends are plain objects. Instantiate, feed turns, and assert on the result.
-For a Path-A retriever, inject your own storage so tests need no real services
-(the bundled backends accept stub backends through their config for exactly this).
+Make an instance, record an exchange and check the context of another session, which has no history:
 
 ```python
+from ovos_plugin_manager.templates.agents import AgentMessage, MessageRole
+
+
 def test_recall():
-    mem = SubstringMemory(config={"retrieval": {"max_num_results": 3}})
+    mem = WordMemory(config={"retrieval": {"max_num_results": 3}})
     mem.update_history([
         AgentMessage(MessageRole.USER, "my favourite colour is teal"),
-        AgentMessage(MessageRole.ASSISTANT, "noted!"),
+        AgentMessage(MessageRole.ASSISTANT, "noted"),
     ], "s1")
-    ctx = mem.build_conversation_context("what colour did I like?", "s1")
-    assert ctx[-1].role == MessageRole.USER          # contract: user last
-    assert any("teal" in m.content for m in ctx)      # it was recalled
+    context = mem.build_conversation_context("what colour did I like", "s2")
+    assert context[-1].role == MessageRole.USER
+    assert any("teal" in m.content for m in context)
 ```
 
+For tests without a model or a disk store, `LocalRAGMemory` accepts stub objects in the `_embedder`
+and `_db` keys. `LexicalMemory` accepts in `_con` an open SQLite connection that has the FTS5 table.
+
 ---
-[← Composite](composite.md) · [Home](README.md)
+[← Composite](composite.md) · [Home](index.md)
