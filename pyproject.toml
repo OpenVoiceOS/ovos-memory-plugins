@@ -8,7 +8,7 @@ dynamic = ["version"]
 description = "OVOS OPM memory plugins: local-first conversational memory — summarization, RAG, lexical, recency, entity facts, and an ensemble orchestrator"
 readme = "README.md"
 license = { text = "Apache-2.0" }
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [
     { name = "JarbasAi", email = "jarbasai@mailfence.com" }
 ]
@@ -22,7 +22,7 @@ classifiers = [
 dependencies = [
     # 2.7.0a1 is the first release carrying the MessageRole.TOOL / ToolCall contract
     # used by inject_mode="tool".
-    "ovos-plugin-manager>=2.7.0a1,<3.0.0",
+    "ovos-plugin-manager>=2.7.0a1",
     "ovos-utils>=0.0.14a6,<1.0.0",
     "requests>=2.28",
 ]
