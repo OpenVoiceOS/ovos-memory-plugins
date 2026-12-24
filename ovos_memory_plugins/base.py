@@ -8,7 +8,7 @@
 A retrieval memory stores each conversation exchange and, before every turn,
 recalls the most relevant prior exchanges and folds them into the context. This
 base factors out everything that is independent of *how* documents are stored
-and searched — short-term history, deterministic ids, the query builder, the
+and searched — short-term history, document ids, the query builder, the
 context renderer, and the five ``inject_mode`` strategies — so a concrete
 backend only implements two hooks:
 
@@ -24,6 +24,7 @@ expose the public ``search()`` that lets
 from __future__ import annotations
 
 import abc
+import uuid
 from typing import Any, Dict, List, Optional
 
 from ovos_plugin_manager.templates.agents import (
@@ -105,7 +106,9 @@ class BaseRetrievalMemory(AgentContextManager, abc.ABC):
             raise ValueError(f"scope must be one of {sorted(_VALID_SCOPES)}, got {self.scope!r}")
 
         self.session2history: Dict[str, List[AgentMessage]] = {}
-        # monotonic per-session counters → stable, deterministic ids
+        # a persistent backend keeps the documents of earlier runs, so the ids of
+        # this run need a part of their own
+        self._run_id: str = uuid.uuid4().hex[:12]
         self._doc_counter: Dict[str, int] = {}
         self._tool_call_counter: Dict[str, int] = {}
 
@@ -127,10 +130,10 @@ class BaseRetrievalMemory(AgentContextManager, abc.ABC):
         return list(self.session2history.get(session_id, []))
 
     def _next_doc_id(self, session_id: str) -> str:
-        """Return a stable, deterministic document id for ``session_id``."""
+        """Return a document id for ``session_id`` that no other run uses."""
         n = self._doc_counter.get(session_id, 0)
         self._doc_counter[session_id] = n + 1
-        return f"{session_id}_{n}"
+        return f"{session_id}_{self._run_id}_{n}"
 
     def store(self, text: str, session_id: str,
               metadata: Optional[Dict[str, Any]] = None) -> None:

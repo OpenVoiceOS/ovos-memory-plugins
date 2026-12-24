@@ -26,9 +26,10 @@ build_conversation_context(utterance)
     └─ inject context per inject_mode, then recent history, then [USER: utterance]
 ```
 
-Document ids are stable and deterministic (`"<session_id>_<n>"`, monotonic per
-session). There is no randomness, so storage and tests are reproducible. Tool-call ids
-in `inject_mode="tool"` are likewise stable (`"memrag_<session_id>_<n>"`).
+A document id is `"<session_id>_<run>_<n>"`. `run` is different for each start of the
+plugin, so the documents of an earlier start stay in the database. `n` counts the
+documents of the session. A tool-call id in `inject_mode="tool"` is
+`"memrag_<session_id>_<n>"`.
 
 ## Configuration
 
@@ -69,7 +70,7 @@ in `inject_mode="tool"` are likewise stable (`"memrag_<session_id>_<n>"`).
 | `embeddings_plugin` | `ovos-gguf-embeddings-plugin` | any `opm.embeddings.text` entry point |
 | `embeddings_config` | `{}` | forwarded to the embeddings plugin constructor |
 | `embeddings_db_plugin` | `ovos-chromadb-embeddings-plugin` | any `opm.embeddings` (`EmbeddingsDB`) entry point |
-| `embeddings_db_config` | `{}` | forwarded to the DB constructor. chromadb takes `path`, qdrant/base take `config` |
+| `embeddings_db_config` | `{}` | forwarded to the DB constructor. chromadb takes `path`, qdrant/base take `config`. `~` in `path` is the home directory |
 | `collection` | `ovos_local_rag` | collection name (chromadb requires 3-512 chars from `[a-zA-Z0-9._-]`) |
 | `retrieval.max_num_results` | `5` | top-k |
 | `retrieval.min_score` | `null` | drop hits below this score. `null` keeps all |

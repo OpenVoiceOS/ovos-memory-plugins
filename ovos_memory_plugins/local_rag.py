@@ -57,6 +57,7 @@ embeddings + vector-store specifics.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from ovos_plugin_manager.embeddings import (
@@ -125,6 +126,9 @@ class LocalRAGMemory(BaseRetrievalMemory):
             "embeddings_db_plugin", DEFAULT_EMBEDDINGS_DB_PLUGIN)
         self.embeddings_db_config: Dict[str, Any] = dict(
             self.config.get("embeddings_db_config", {}))
+        if self.embeddings_db_config.get("path"):
+            self.embeddings_db_config["path"] = str(
+                Path(self.embeddings_db_config["path"]).expanduser())
         self.collection: str = self.config.get("collection", "ovos_local_rag")
 
         # injectable backends (also makes unit testing with stubs trivial)
