@@ -31,7 +31,7 @@ Without FTS5, the plugin logs an error and recalls nothing.
 | Key | Default | Effect |
 |---|---|---|
 | `db_path` | `$XDG_DATA_HOME/ovos/lexical_memory.db` | The SQLite file. `:memory:` keeps the data in RAM only |
-| `table` | `lexical_memory` | The FTS5 table. A character that is not a letter, a digit or `_` becomes `_` |
+| `table` | `lexical_memory` | The FTS5 table. A character outside `A-Z`, `a-z`, `0-9` and `_` becomes `_`. A name that starts with a digit gets the prefix `t_` |
 
 The plugin also reads the [keys of the retrieval backends](overview.md#retrieval-backends).
 

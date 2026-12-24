@@ -2,7 +2,7 @@
 
 <!-- agent-hint
 covers: three setup tasks with persona files, commands and fixes for common problems
-source: ovos_memory_plugins/entity.py, ovos_memory_plugins/lexical.py, ovos_memory_plugins/base.py
+source: ovos_memory_plugins/entity.py, ovos_memory_plugins/lexical.py, ovos_memory_plugins/local_rag.py, ovos_memory_plugins/base.py
 generated: no
 verify: python3 docs/check_examples.py
 see: overview.md, entity.md, lexical.md
@@ -209,7 +209,36 @@ Keep the default `scope: global`. With `scope: session`, a user does not find pa
 | Problem | Cause | Fix |
 |---|---|---|
 | The answer ignores the document | `allow_system_prompts` is off | Set it to `true` |
-| No passage is found | The search matches words, not meaning | Use the words of the document, or add `local-rag` in a [composite](composite.md) |
+| No passage is found | The search matches words, not meaning | Use the words of the document, or [also search by meaning](#also-search-by-meaning) |
+
+### Also search by meaning
+
+A `local-rag` member of a [composite](composite.md) reads only its own vector store.
+The files in `docs.db` are not in that store, so index them there too.
+
+1. Install the [`local-rag` extra](local-rag.md).
+
+2. Save this script as `index_docs_rag.py`. `LocalRAGMemory` has no `close` method.
+
+    ```python
+    import sys
+    from ovos_memory_plugins.local_rag import LocalRAGMemory
+
+    mem = LocalRAGMemory(config={"embeddings_db_config": {"path": sys.argv[1]}})
+    for path in sys.argv[2:]:
+        with open(path, encoding="utf-8") as f:
+            mem.store(f.read(), session_id="docs")
+    ```
+
+3. Index all your files in one run. A second run [replaces stored passages](local-rag.md#limit-a-restart-replaces-old-passages).
+
+    ```bash
+    python3 index_docs_rag.py ~/docs_rag_db bakery.md
+    ```
+
+4. In `librarian.json`, use a [composite](composite.md#persona-block) with a `lexical` member and a `local-rag` member.
+   Give the `lexical` member the `db_path` `~/docs.db`.
+   Give the `local-rag` member an `embeddings_db_config` with the absolute `path` of `docs_rag_db`.
 
 ---
 [Home](index.md) · [Overview →](overview.md)

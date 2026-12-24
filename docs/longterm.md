@@ -54,11 +54,13 @@ When the request fails, the plugin logs an error and keeps the messages. The nex
 
 ## What the context holds
 
-The context holds one `system` message, the recent messages and the current user message.
+The context holds a `system` message, the recent messages and the current user message.
 The `system` message holds the system prompt and the summary, after the heading `[Conversation summary so far]`.
+With no system prompt and no summary, the context has no `system` message.
 
-The plugin changes two cases in the history. It drops a user message with no answer when another user message follows.
-It joins two assistant messages in a row.
+The plugin compares the last stored message with the first message of each update.
+When both are user messages, it drops the stored one, because it has no answer.
+When both are assistant messages, it joins them.
 
 The file keeps the summary, the recent messages and the count for each session.
 
