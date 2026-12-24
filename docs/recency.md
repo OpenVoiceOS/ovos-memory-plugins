@@ -1,29 +1,17 @@
-# `ovos-memory-plugin-recency`: short-term buffer
+# `ovos-memory-plugin-recency`: the last messages
 
-`RecencyMemory` keeps a sliding window of the most recent turns, bounded by a
-message count and, optionally, by age (time decay). It is the lightest possible
-memory: no LLM, no embeddings, **no extra dependencies**, fully local.
+<!-- agent-hint
+covers: the keys, the window and the persistence of RecencyMemory
+source: ovos_memory_plugins/recency.py
+generated: no
+verify: python3 docs/check_examples.py
+see: overview.md, composite.md
+-->
 
-Use it as a persona's `memory_module` for plain short-term context, or as the
-`primary` (history-providing) member inside a [composite](./composite.md)
-alongside heavier recall backends.
+`RecencyMemory` keeps the last messages of each session.
+It uses no model and no server. Use it for plain short-term context, or for the history of a [composite](composite.md).
 
-## Configuration
-
-| Key | Default | Description |
-|---|---|---|
-| `max_history` | `10` | Messages kept verbatim. `0` = unbounded. |
-| `max_age` | `null` | If set, drop messages older than this many seconds (decay). |
-| `system_prompt` | `""` | Persona system prompt. |
-| `db_path` | `null` | Optional JSON file. When set, the window persists across restarts. |
-
-`build_conversation_context` returns `[system?] + recent window + [USER utterance]`,
-pruning any trailing user turn so the new utterance is the only tail user message.
-
-JSON persistence (`db_path`) stores message role and content. Tool-call structure
-(`tool_calls`, `tool_call_id`) is not persisted across restarts.
-
-## Example
+## Persona block
 
 ```json
 {
@@ -36,5 +24,23 @@ JSON persistence (`db_path`) stores message role and content. Tool-call structur
 }
 ```
 
+## Keys
+
+| Key | Default | Effect |
+|---|---|---|
+| `max_history` | `10` | The number of messages kept for each session. `0` keeps all |
+| `max_age` | `null` | When set, drop messages that are older than this number of seconds |
+| `db_path` | `null` | A JSON file. When set, the messages stay after a restart |
+| `system_prompt` | `""` | The system prompt of the persona |
+
+One exchange is two messages.
+
+## What the context holds
+
+The context holds the system prompt, the messages of the window, and the current user message.
+The plugin removes user messages at the end of the window that have no answer.
+
+The JSON file keeps the time, the role and the text of each message. It does not keep tool call data.
+
 ---
-[← Lexical](lexical.md) · [Home](README.md) · [Entity →](entity.md)
+[← Overview](overview.md) · [Home](index.md) · [Lexical →](lexical.md)
