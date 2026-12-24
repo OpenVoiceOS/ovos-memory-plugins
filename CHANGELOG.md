@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.4a2](https://github.com/OpenVoiceOS/ovos-memory-plugins/tree/1.2.4a2) (2026-12-24)
+
+[Full Changelog](https://github.com/OpenVoiceOS/ovos-memory-plugins/compare/1.2.4a1...1.2.4a2)
+
+**Merged pull requests:**
+
+- docs: rewrite the README and add a docs folder [\#23](https://github.com/OpenVoiceOS/ovos-memory-plugins/pull/23) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [1.2.4a1](https://github.com/OpenVoiceOS/ovos-memory-plugins/tree/1.2.4a1) (2026-12-23)
 
 [Full Changelog](https://github.com/OpenVoiceOS/ovos-memory-plugins/compare/1.2.3a1...1.2.4a1)
