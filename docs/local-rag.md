@@ -65,6 +65,7 @@ The plugin also reads the [keys of the retrieval backends](overview.md#retrieval
 The id of a passage is the session id and a counter. The counter starts at 0 in each process.
 The default vector store replaces a passage that has the same id.
 As a result, after a restart, the next exchanges of a session replace its stored exchanges, the oldest first.
+See [pull request #22](https://github.com/OpenVoiceOS/ovos-memory-plugins/pull/22).
 
 Use [lexical](lexical.md) when all exchanges must stay after a restart.
 
