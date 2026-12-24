@@ -15,7 +15,10 @@ It loads a text embeddings plugin and a vector store plugin into the process of 
 uv pip install --prerelease=allow "ovos-memory-plugins[local-rag]"
 ```
 
-The package has only prereleases on PyPI, so the flag is necessary.
+All releases of this package on PyPI are prereleases.
+It also needs prereleases of `ovos-plugin-manager` and of `ovos-chromadb-embeddings-plugin`.
+The flag lets uv select prereleases for all packages.
+
 The extra installs `ovos-gguf-plugin` and `ovos-chromadb-embeddings-plugin`.
 On first use, the default embeddings plugin downloads the `labse` GGUF model from Hugging Face.
 

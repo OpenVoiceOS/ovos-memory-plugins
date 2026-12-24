@@ -18,10 +18,11 @@ The tasks use `ovos-persona-server` and an OpenAI-compatible chat server.
 The examples use `http://localhost:8080/v1` and `YOUR_MODEL`. Change both to your own values.
 
 ```bash
-uv pip install --prerelease=allow "ovos-persona-server>=0.13.0a1" "ovos-openai-plugin>=2.0.8a1" ovos-memory-plugins
+uv pip install --prerelease=allow "ovos-persona-server>=0.13.0a1" "ovos-openai-plugin>=2.0.12a1" ovos-memory-plugins
 ```
 
-These features are in prereleases of the three packages, so the flag is necessary.
+These features are in prereleases of the three packages.
+The flag lets uv select prereleases for all packages.
 
 The server uses the memory plugin only when `CHAT_MEMORY` is `transparent`. The default is `off`.
 The `user` field of a request is then the session id. A request without `user` uses the session `default`.

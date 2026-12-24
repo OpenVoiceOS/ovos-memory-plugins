@@ -34,7 +34,10 @@ The default is `http://localhost:8000/v1`.
 uv pip install --prerelease=allow ovos-memory-plugins
 ```
 
-All releases of this package on PyPI are prereleases, so the flag is necessary.
+All releases of this package on PyPI are prereleases.
+The package also needs a prerelease of `ovos-plugin-manager`.
+The flag lets uv select prereleases for all packages.
+
 Install the package in the environment that runs the persona.
 `ovos-persona` gives the persona config block to the memory plugin from version `0.9.0a6`, which is a prerelease:
 
