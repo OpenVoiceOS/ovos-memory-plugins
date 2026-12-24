@@ -123,11 +123,35 @@ def test_update_history_stores_exchange_in_db():
     assert meta["session_id"] == "s1"
 
 
-def test_doc_ids_are_stable_and_deterministic():
+def test_doc_ids_name_the_session_and_count_the_documents():
     p = _make()
     _ingest(p, "s1", GEO)
     keys = sorted(p._db.collections["ovos_unit_rag"].keys())
-    assert keys == ["s1_0", "s1_1", "s1_2"]
+    assert [k.split("_")[0] for k in keys] == ["s1"] * 3
+    assert [k.split("_")[-1] for k in keys] == ["0", "1", "2"]
+
+
+def test_a_restart_does_not_overwrite_the_stored_documents():
+    db = FakeEmbeddingsDB()
+    _ingest(_make(_db=db), "s1", GEO)
+    _ingest(_make(_db=db), "s1", [("Who wrote Os Maias?", "Eca de Queiros wrote it.")])
+    contents = [meta["content"] for _, meta in db.collections["ovos_unit_rag"].values()]
+    assert len(contents) == 4
+    assert any("Paris" in c for c in contents)
+
+
+def test_the_home_directory_in_the_database_path_is_expanded(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    paths = []
+
+    class DB(FakeEmbeddingsDB):
+        def __init__(self, path):
+            super().__init__()
+            paths.append(path)
+
+    monkeypatch.setattr("ovos_memory_plugins.local_rag.load_embeddings_db_plugin", lambda name: DB)
+    _make(_db=None, embeddings_db_config={"path": "~/rag_db"}).db
+    assert paths == [str(tmp_path / "rag_db")]
 
 
 def test_max_history_truncates():
